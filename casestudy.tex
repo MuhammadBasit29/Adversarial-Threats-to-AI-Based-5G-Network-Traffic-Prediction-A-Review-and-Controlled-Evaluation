@@ -1,0 +1,56 @@
+% =====================================================================
+\section{Case Study: Attacking Cellular Forecasters}
+\label{sec:casestudy}
+Our review finds that cellular GNN and Transformer forecasters have no direct security evaluation, and that most studies report prediction error rather than network harm (Section~\ref{sec:impact}). We test these gaps directly in a controlled study on real cellular data. We do not propose a new attack; we evaluate established adversarial techniques against representative implementations of each architecture family, to investigate their vulnerability and operational consequences. All numbers are mean\,$\pm$\,standard deviation over 5 random seeds.
+
+\textbf{Setup.} We use the Telecom Italia Milan dataset~\cite{barlacchi2015milan}: hourly internet traffic over 56 days, from which we take 30 base-station cells and forecast the next hour from a 12-hour window; the first 49 days train and the last 7 test, with per-cell standardization from the training split only. We train three forecasters for 20 epochs with Adam (lr $10^{-3}$, batch 64) on mean-squared error: an LSTM (26.5k parameters, one 64-unit layer), a spatio-temporal GNN (11.9k; temporal 1-D convolution plus distance-weighted graph diffusion), and a Transformer encoder (71.6k; 2 layers, 4 heads, $d_{\text{model}}{=}64$). We evaluate white-box PGD ($\ell_\infty$, $\epsilon{=}0.1$ in normalized units, 10 iterations), black-box transfer (perturbations crafted on a separate surrogate LSTM and applied to all three victims), and data poisoning (30\% of training targets multiplied by 3 as outliers, then retrain). The directional attacks maximize (inflate) or minimize (suppress) the mean predicted traffic over all 30 cells within the same $\epsilon$-ball; perturbations cover the full 12-hour window of every cell, are computed independently per test window, and are bounded only by the $\epsilon$-ball, except the injection attack (additive, non-negative, 5 cells). For operational harm, provisioned capacity is the forecast plus a 10\% margin: actual traffic above it is an SLA violation (reported as the fraction of cell--hour pairs), and capacity above actual is wasted (mean positive slack). SLA-violation and wasted-capacity figures are computed on traffic restored to the dataset's original activity units by inverse standardization, so ``traffic units'' below are those original units; MAE is reported in standardized units. The black-box surrogate is a separate LSTM trained on the same 49-day split with a different random seed, independent of every victim model. This is a controlled offline study, not a live-network evaluation; limitations are stated below. Code and configurations will be released upon publication.
+
+\textbf{The untested architectures are vulnerable (Table~\ref{tab:e1}).} Here the white-box attack is the untargeted, error-maximizing PGD; the directional inflate/suppress variants are studied separately below. All three forecasters degrade under every attack. This untargeted white-box PGD raises test MAE by 33--42\%, poisoning by 48--80\%, and black-box transfer from a surrogate by 9--18\%. The GNN and Transformer, which no prior study attacks on cellular data, are no more robust than the LSTM. These results fill the corresponding cells of Table~\ref{tab:matrix}, marked $\star$.
+
+\begin{table}[t]
+\centering
+\caption{Test MAE (normalized, mean\,$\pm$\,std over 5 seeds) of each forecaster, clean and under attack, on Milan data. Error-increasing attacks degrade all three architectures. The white-box column is the untargeted (error-maximizing) attack; the directional inflate/suppress attacks are analyzed in Fig.~\ref{fig:harm}.}
+\label{tab:e1}
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{Clean} & \textbf{White-box} & \textbf{Black-box} & \textbf{Poisoning} \\
+\midrule
+LSTM        & 0.300\,$\pm$\,.004 & 0.399\,$\pm$\,.011 & 0.354\,$\pm$\,.009 & 0.541\,$\pm$\,.081 \\
+GNN         & 0.393\,$\pm$\,.015 & 0.537\,$\pm$\,.017 & 0.429\,$\pm$\,.015 & 0.582\,$\pm$\,.045 \\
+Transformer & 0.290\,$\pm$\,.012 & 0.411\,$\pm$\,.018 & 0.322\,$\pm$\,.013 & 0.500\,$\pm$\,.069 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Prediction error is not operational harm (Fig.~\ref{fig:harm}).} We compare two targeted attacks under the same budget: one that inflates the forecast and one that suppresses it. The suppressing attack reaches essentially the \emph{clean} MAE (0.302 vs 0.300 for the LSTM, 0.282 vs 0.290 for the Transformer), yet it raises the SLA-violation rate by about 1.8--2.0$\times$ (LSTM 0.202$\rightarrow$0.368; Transformer 0.177$\rightarrow$0.348). The inflating attack does the opposite: higher MAE, but \emph{fewer} SLA violations and wasted capacity instead. An evaluation reporting only MAE would rank the harmful suppressing attack as negligible. This is direct evidence that forecast error and network harm must be measured separately.
+
+\textbf{Attacker access decides the harm.} We next restrict the attacker to a realistic capability from our threat model: injecting traffic only (an additive, non-negative perturbation bounded by 10\% of each cell's peak) at 5 controlled cells. Measured at those 5 cells (so the clean baseline, 0.222, differs from the 30-cell baseline of 0.202 in Fig.~\ref{fig:harm}), this injection-only attacker leaves the SLA-violation rate unchanged (LSTM 0.222$\rightarrow$0.217; Transformer 0.135$\rightarrow$0.131); it can only inflate forecasts and waste capacity. Causing SLA violations requires the stronger ability to suppress a forecast, which more than doubles them (LSTM 0.222$\rightarrow$0.503). Practical risk therefore depends on the assumed access, not on model error alone.
+
+\textbf{A defense that covers one attack misses another (Table~\ref{tab:e4}).} Finally we test adversarial training, the standard evasion defense. Each model is trained with the same configuration as its clean counterpart (20 epochs, Adam, lr $10^{-3}$) but on PGD examples generated every batch ($\ell_\infty$, $\epsilon{=}0.1$, 7 inner steps, step size 0.02); training is on adversarial examples only, not a clean/adversarial mix, and the procedure is identical for all three architectures. This reduces the white-box MAE increase by about a third (LSTM 0.399$\rightarrow$0.369, toward the 0.300 clean level), at a small clean-accuracy cost (clean MAE LSTM 0.300$\rightarrow$0.314, GNN 0.393$\rightarrow$0.413, Transformer 0.290$\rightarrow$0.317). But the same hardened models give no protection against the injection-only attacker: its wasted-capacity harm is unchanged or slightly worse (LSTM 5.8$\rightarrow$6.8, GNN 8.0$\rightarrow$10.8). A defense tuned to one attack does not transfer to a different threat model, confirming our finding that defenses are narrowly tested.
+
+\begin{table}[t]
+\centering
+\caption{Adversarial training (AT) vs.\ PGD. It lowers white-box MAE (standardized traffic) but not the injection attacker's wasted capacity (mean positive slack, traffic units). Mean over 5 seeds.}
+\label{tab:e4}
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc cc cc@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{Clean MAE}} & \multicolumn{2}{c}{\textbf{White-box MAE}} & \multicolumn{2}{c}{\textbf{Injection waste}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+\textbf{Model} & \textbf{Undef.} & \textbf{AT} & \textbf{Undef.} & \textbf{AT} & \textbf{Undef.} & \textbf{AT} \\
+\midrule
+LSTM        & 0.300 & 0.314 & 0.399 & 0.369 & 5.8 & 6.8 \\
+GNN         & 0.393 & 0.413 & 0.537 & 0.508 & 8.0 & 10.8 \\
+Transformer & 0.290 & 0.317 & 0.411 & 0.385 & 8.4 & 9.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The findings are robust to the main assumptions (Fig.~\ref{fig:sweep}).} Harm scales smoothly with attack strength: poisoning more training targets monotonically raises error (a), and a larger evasion budget monotonically raises SLA violations (b), for all three architectures. The error-versus-harm effect is not an artifact of the 10\% provisioning margin either: even at a generous 25\% margin the suppressing attack still drives SLA violations well above the clean rate (c).
+
+\textbf{Limitations.} This is a small, offline study: each model forecasts one hour ahead (a single horizon, not to be confused with the 10 PGD iterations), on one dataset; the provisioning rule is a simplified operational proxy, not an actual 5G scheduler or O-RAN implementation, and the absolute numbers are specific to this setup. Its purpose is to test the review's gaps, not to propose a new attack or defense. It nonetheless confirms, on real cellular data and across seeds, that the untested architectures are attackable, that prediction error understates operational harm, and that a single-attack defense does not generalize.
